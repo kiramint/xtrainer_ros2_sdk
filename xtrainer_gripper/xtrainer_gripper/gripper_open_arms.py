@@ -1,29 +1,31 @@
 #!/usr/bin/env python3
 """
-一键张开双臂夹爪
+一键张开夹爪 (默认双臂，支持 side:=left|right|both)
 
 用法:
     ros2 run xtrainer_gripper gripper_open_arms
-    ros2 run xtrainer_gripper gripper_open_arms --ros-args -p gripper_ns:=/gripper
-    ros2 run xtrainer_gripper gripper_open_arms --ros-args -p speed:=0.5
+    ros2 run xtrainer_gripper gripper_open_arms --ros-args -p side:=left -p speed:=0.5
     ros2 run xtrainer_gripper gripper_open_arms --ros-args -p wait:=true
-    ros2 run xtrainer_gripper gripper_open_arms --ros-args -p position_tolerance:=0.15
 """
 
+import sys
+import threading
 import time
 
 import rclpy
+from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 
-from xtrainer_gripper.gripper_control import GripperController
+from xtrainer_gripper.gripper_control import GripperController, resolve_target_sides
 
 
 class GripperOpenArms(Node):
-    """一键张开双臂夹爪"""
+    """一键张开夹爪"""
 
     def __init__(self):
         super().__init__("gripper_open_arms")
         self.declare_parameter("gripper_ns", "/gripper")
+        self.declare_parameter("side", "both")
         self.declare_parameter("speed", 1.0)
         self.declare_parameter("wait", False)
         self.declare_parameter("command_repeats", 1)
@@ -32,66 +34,68 @@ class GripperOpenArms(Node):
         self.declare_parameter("position_tolerance", 0.1)
 
 
-def main():
-    rclpy.init()
+def main(args=None):
+    rclpy.init(args=args)
     node = GripperOpenArms()
 
-    gripper_ns = node.get_parameter("gripper_ns").value
-    speed = node.get_parameter("speed").value
-    wait = node.get_parameter("wait").value
-    command_repeats = max(
-        1, int(node.get_parameter("command_repeats").value)
-    )
-    command_interval = max(
-        0.0, float(node.get_parameter("command_interval").value)
-    )
-    timeout = node.get_parameter("timeout").value
-    tolerance = node.get_parameter("position_tolerance").value
+    gripper_ns = str(node.get_parameter("gripper_ns").value)
+    target_sides = resolve_target_sides(str(node.get_parameter("side").value))
+    speed = float(node.get_parameter("speed").value)
+    wait = bool(node.get_parameter("wait").value)
+    command_repeats = max(1, int(node.get_parameter("command_repeats").value))
+    command_interval = max(0.0, float(node.get_parameter("command_interval").value))
+    timeout = float(node.get_parameter("timeout").value)
+    tolerance = float(node.get_parameter("position_tolerance").value)
 
-    controller = GripperController(node, gripper_ns)
+    executor = SingleThreadedExecutor()
+    executor.add_node(node)
+    spin_thread = threading.Thread(target=executor.spin, daemon=True)
+    spin_thread.start()
 
-    # 等待初始状态缓存
-    for _ in range(10):
-        controller.spin_once()
-        time.sleep(0.05)
+    ok = True
+    try:
+        controller = GripperController(node, gripper_ns, wait_timeout=3.0)
 
-    node.get_logger().info(
-        f"无条件张开双臂夹爪 (speed={speed}, repeats={command_repeats})"
-    )
-    for index in range(command_repeats):
-        controller.open_both(speed=speed)
-        controller.spin_once()
-        if index + 1 < command_repeats:
-            time.sleep(command_interval)
-
-    if wait:
         node.get_logger().info(
-            f"等待张开到位 (position <= {tolerance:.2f})..."
+            f"张开夹爪 sides={list(target_sides)} (speed={speed}, repeats={command_repeats})"
         )
-        ok_left = controller.wait_position(
-            "left", 0.0, timeout=timeout, tolerance=tolerance
-        )
-        ok_right = controller.wait_position(
-            "right", 0.0, timeout=timeout, tolerance=tolerance
-        )
-        if ok_left and ok_right:
-            node.get_logger().info("双臂夹爪已张开")
-        else:
-            node.get_logger().warn(
-                f"超时: left={ok_left}, right={ok_right}, "
-                f"position=({controller.read_position('left'):.3f}, "
-                f"{controller.read_position('right'):.3f}), "
-                f"status=({controller.read_status('left')}, "
-                f"{controller.read_status('right')})"
+        for index in range(command_repeats):
+            for s in target_sides:
+                controller.open(s, speed=speed)
+            controller.flush(target_sides, timeout=1.0)
+            if index + 1 < command_repeats:
+                time.sleep(command_interval)
+
+        # 短暂驻留，确保 DDS 报文完全发出再销毁节点
+        time.sleep(0.08)
+
+        if wait:
+            node.get_logger().info(
+                f"等待张开到位 (position <= {tolerance:.2f})..."
             )
-    else:
-        node.get_logger().info(
-            "张开命令已发送，不等待 OPENED/MOVING 状态"
-        )
+            results = {
+                s: controller.wait_position(s, 0.0, timeout=timeout, tolerance=tolerance)
+                for s in target_sides
+            }
+            if all(results.values()):
+                node.get_logger().info(f"夹爪已张开: {list(target_sides)}")
+            else:
+                ok = False
+                detail = ", ".join(
+                    f"{s}: ok={results[s]} pos={controller.read_position(s):.3f} status={controller.read_status(s)}"
+                    for s in target_sides
+                )
+                node.get_logger().warn(f"张开等待超时: {detail}")
+        else:
+            node.get_logger().info("张开命令已发送并确认送达")
+    finally:
+        executor.shutdown()
+        spin_thread.join(timeout=2.0)
+        node.destroy_node()
+        rclpy.try_shutdown()
 
-    node.destroy_node()
-    rclpy.shutdown()
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

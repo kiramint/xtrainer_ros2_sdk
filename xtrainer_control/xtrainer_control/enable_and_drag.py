@@ -1,51 +1,39 @@
 #!/usr/bin/env python3
 """
-使能 + 拖拽示教双臂脚本。
+使能 + 拖拽示教双臂脚本 — 可作为 ROS2 Node 运行
 
 Usage:
-    ros2 run xtrainer_control enable_and_drag        # 默认 Arm1, Arm2
-    ros2 run xtrainer_control enable_and_drag --ros-args -p namespaces:="['Arm1']"
+    ros2 run xtrainer_control enable_and_drag
+    ros2 run xtrainer_control enable_and_drag --ros-args -p arm:=Arm1
 """
 import sys
 
-import rclpy
-from rclpy.node import Node
-
-from xtrainer_control.robot_control import RobotController
+from xtrainer_control.robot_control import run_cli_action
 
 
-class EnableAndDragNode(Node):
-    def __init__(self):
-        super().__init__("enable_and_drag")
-        self.declare_parameter("namespaces", ["Arm1", "Arm2"])
-        namespaces = self.get_parameter("namespaces").get_parameter_value().string_array_value
+def _action(node, ctrl, namespaces, timeout):
+    node.get_logger().info(f"Enabling + starting drag on arms: {namespaces} (timeout={timeout}s each)")
+    all_ok = True
+    for ns in namespaces:
+        if not ctrl.enable_arm(ns, timeout=timeout, exit_drag=False):
+            all_ok = False
+            continue
+        node.get_logger().info(f"[{ns}] Opening drag teaching mode ...")
+        if not ctrl.start_drag(ns, timeout=10.0):
+            all_ok = False
+            continue
+        node.get_logger().info(f"[{ns}] Drag teaching mode ON")
 
-        ctrl = RobotController(self)
-        all_ok = True
-        for ns in namespaces:
-            if not ctrl.enable_arm(ns):
-                all_ok = False
-                continue
-            self.get_logger().info(f"[{ns}] Opening drag teaching mode ...")
-            if not ctrl.start_drag(ns):
-                all_ok = False
-                continue
-            self.get_logger().info(f"[{ns}] Drag teaching mode ON")
-
-        if all_ok:
-            self.get_logger().info("All arms: enable + drag-teaching OK")
-        else:
-            self.get_logger().error("Some arms failed!")
-        sys.exit(0 if all_ok else 1)
+    if all_ok:
+        node.get_logger().info("All arms: enable + drag-teaching OK")
+    else:
+        node.get_logger().error("Some arms failed to enter drag-teaching mode!")
+    return all_ok
 
 
-def main():
-    rclpy.init(args=sys.argv)
-    node = EnableAndDragNode()
-    rclpy.spin_once(node, timeout_sec=0.1)
-    node.destroy_node()
-    rclpy.shutdown()
+def main(args=None):
+    return run_cli_action("enable_and_drag", _action, default_timeout=90.0, args=args)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

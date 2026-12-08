@@ -14,27 +14,35 @@ XTrainer 夹爪控制库
     controller.close("right")
     controller.open_both()
     controller.close_both()
-
-    # 力矩
-    controller.set_torque("left", 500)
-    controller.set_torque_both(300)
-
-    # 读取
-    pos = controller.read_position("left")
-    load = controller.read_load("right")
-    raw_pos = controller.read_raw_position("left")
-    raw_load = controller.read_raw_load("right")
-    status = controller.read_status("left")
+    controller.flush()
 """
 
 import threading
 import time
-from typing import Optional
+from typing import Iterable, Tuple
 
 import rclpy
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
+from rclpy.duration import Duration
 from rclpy.node import Node
 from std_msgs.msg import Float32MultiArray, Int32, String
+
+
+def _has_active_executor(node: Node) -> bool:
+    """判断节点当前是否真正挂载在非 global 的活跃 executor 上。
+
+    ROS 2 Jazzy 的 Executor.remove_node() 不会清空 node.executor,
+    因此不能仅判断 `node.executor is not None`。
+    """
+    ex = getattr(node, "executor", None)
+    if ex is None:
+        return False
+    try:
+        if ex is rclpy.get_global_executor():
+            return False
+        return node in ex.get_nodes()
+    except Exception:
+        return False
 
 
 class GripperController:
@@ -60,11 +68,11 @@ class GripperController:
 
         # 每侧发布器
         self._cmd_pubs = {
-            "left":  node.create_publisher(Float32MultiArray, f"{gripper_ns}/left/command", 10),
+            "left": node.create_publisher(Float32MultiArray, f"{gripper_ns}/left/command", 10),
             "right": node.create_publisher(Float32MultiArray, f"{gripper_ns}/right/command", 10),
         }
         self._torque_pubs = {
-            "left":  node.create_publisher(Int32, f"{gripper_ns}/left/torque", 10),
+            "left": node.create_publisher(Int32, f"{gripper_ns}/left/torque", 10),
             "right": node.create_publisher(Int32, f"{gripper_ns}/right/torque", 10),
         }
 
@@ -79,23 +87,31 @@ class GripperController:
         # 订阅
         for side in ("left", "right"):
             node.create_subscription(
-                Float32MultiArray, f"{gripper_ns}/{side}/state",
-                lambda msg, s=side: self._state_callback(s, msg), 10,
+                Float32MultiArray,
+                f"{gripper_ns}/{side}/state",
+                lambda msg, s=side: self._state_callback(s, msg),
+                10,
                 callback_group=self._cb_group,
             )
             node.create_subscription(
-                Int32, f"{gripper_ns}/{side}/position",
-                lambda msg, s=side: self._raw_pos_callback(s, msg), 10,
+                Int32,
+                f"{gripper_ns}/{side}/position",
+                lambda msg, s=side: self._raw_pos_callback(s, msg),
+                10,
                 callback_group=self._cb_group,
             )
             node.create_subscription(
-                Int32, f"{gripper_ns}/{side}/load_raw",
-                lambda msg, s=side: self._raw_load_callback(s, msg), 10,
+                Int32,
+                f"{gripper_ns}/{side}/load_raw",
+                lambda msg, s=side: self._raw_load_callback(s, msg),
+                10,
                 callback_group=self._cb_group,
             )
             node.create_subscription(
-                String, f"{gripper_ns}/{side}/status",
-                lambda msg, s=side: self._status_callback(s, msg), 10,
+                String,
+                f"{gripper_ns}/{side}/status",
+                lambda msg, s=side: self._status_callback(s, msg),
+                10,
                 callback_group=self._cb_group,
             )
 
@@ -126,15 +142,8 @@ class GripperController:
     # ═══════════════════════════════════════════════════════════════
 
     def _spin_a_bit(self, timeout_sec: float):
-        """spin 一次以推进 DDS 发现。
-
-        注意: Jazzy 的 Executor.add_node 没有"已挂其他 executor"的保护,
-        rclpy.spin_once 对已挂外部 executor 的 node 不会抛异常, 而是静默把
-        node 再挂到 global executor 上 → 与外部 executor 并发 spin 同一
-        node, callback 双重分发。因此 node 已挂 executor 时直接 sleep,
-        DDS 发现由外部 executor 推进。
-        """
-        if getattr(self._node, "executor", None) is not None:
+        """推进一次消息/DDS发现处理；若节点已挂在常驻 executor 上则仅 sleep。"""
+        if _has_active_executor(self._node):
             time.sleep(timeout_sec)
             return
         try:
@@ -143,11 +152,7 @@ class GripperController:
             time.sleep(timeout_sec)
 
     def _ensure_subscriber(self, side: str) -> bool:
-        """确保对应侧 command publisher 已与 gripper_node 订阅匹配。
-
-        匹配后 get_subscription_count() 即时返回 >0, 无额外开销;
-        仅在尚未匹配时才做有界等待。
-        """
+        """确保对应侧 command publisher 已与 gripper_node 订阅匹配。"""
         pub = self._cmd_pubs[side]
         if pub.get_subscription_count() > 0:
             return True
@@ -167,6 +172,27 @@ class GripperController:
         msg = Float32MultiArray()
         msg.data = [float(position), float(speed)]
         self._cmd_pubs[side].publish(msg)
+
+    def flush(
+        self,
+        sides: Iterable[str] = ("left", "right"),
+        timeout: float = 1.0,
+    ) -> bool:
+        """等待已发布命令获得 DDS 订阅方 ACK，防止短生命周期脚本提前销毁 DataWriter 丢包。"""
+        all_acked = True
+        dur = Duration(seconds=max(0.05, float(timeout)))
+        for side in sides:
+            pub = self._cmd_pubs.get(side)
+            if pub is None or pub.get_subscription_count() <= 0:
+                all_acked = False
+                continue
+            try:
+                if hasattr(pub, "wait_for_all_acked"):
+                    if not pub.wait_for_all_acked(dur):
+                        all_acked = False
+            except Exception:
+                all_acked = False
+        return all_acked
 
     def open(self, side: str, speed: float = 1.0):
         """张开指定侧夹爪"""
@@ -234,7 +260,7 @@ class GripperController:
             return self._raw_loads[side]
 
     def read_status(self, side: str) -> str:
-        """读取状态字符串 (OPENED/CLOSED/MOVING/ERROR/UNKNOWN)"""
+        """读取状态字符串 (OPENED/CLOSED/MOVING/ERROR/OFFLINE/UNKNOWN)"""
         with self._lock:
             return self._statuses[side]
 
@@ -248,13 +274,7 @@ class GripperController:
         target: float,
         tolerance: float = 0.1,
     ) -> bool:
-        """判断夹爪是否在目标位置容差范围内。
-
-        Args:
-            side:      ``"left"`` 或 ``"right"``。
-            target:    归一化目标位置，0.0=张开，1.0=闭合。
-            tolerance: 可接受的归一化位置误差。
-        """
+        """判断夹爪是否在目标位置容差范围内。"""
         if side not in self._positions:
             raise ValueError(f"未知夹爪侧: {side}")
         target = max(0.0, min(1.0, float(target)))
@@ -272,25 +292,31 @@ class GripperController:
         """阻塞等待夹爪进入目标位置容差范围。"""
         deadline = time.monotonic() + max(0.0, float(timeout))
         while rclpy.ok() and time.monotonic() < deadline:
-            rclpy.spin_once(self._node, timeout_sec=0.1)
             if self.position_reached(side, target, tolerance):
                 return True
-        return False
+            self._spin_a_bit(0.05)
+        return self.position_reached(side, target, tolerance)
 
     def wait_status(self, side: str, target: str, timeout: float = 10.0) -> bool:
-        """阻塞等待直到夹爪到达目标状态
-
-        Returns:
-            True=到达, False=超时
-        """
+        """阻塞等待直到夹爪到达目标状态"""
         deadline = time.monotonic() + max(0.0, float(timeout))
         while rclpy.ok() and time.monotonic() < deadline:
-            rclpy.spin_once(self._node, timeout_sec=0.1)
             with self._lock:
                 if self._statuses[side] == target:
                     return True
-        return False
+            self._spin_a_bit(0.05)
+        with self._lock:
+            return self._statuses[side] == target
 
     def spin_once(self):
-        """更新一次状态缓存"""
-        rclpy.spin_once(self._node, timeout_sec=0.05)
+        """安全推进一次状态更新（不会对已挂常驻 executor 的节点重复挂载）。"""
+        self._spin_a_bit(0.05)
+
+
+def resolve_target_sides(side: str) -> Tuple[str, ...]:
+    s = str(side or "both").strip().lower()
+    if s == "both":
+        return ("left", "right")
+    if s in ("left", "right"):
+        return (s,)
+    raise ValueError(f"side 只能是 left、right 或 both，收到 {side!r}")

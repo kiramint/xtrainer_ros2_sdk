@@ -48,6 +48,7 @@ import torch
 from ament_index_python.packages import get_package_share_directory
 from graspnetAPI import GraspGroup
 from rclpy.node import Node
+from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import Image, PointCloud2
 
 from graspnet.graspnet import GraspNet, pred_decode
@@ -156,8 +157,13 @@ class GraspNetSamRegionTestNode(Node):
         self._geo_added = False
 
         # ── 订阅 ───────────────────────────────────────────────
-        self.create_subscription(Image, self._image_topic, self._image_callback, 10)
-        self.create_subscription(PointCloud2, self._pointcloud_topic, self._cloud_callback, 10)
+        sensor_qos = QoSProfile(
+            reliability=ReliabilityPolicy.BEST_EFFORT,
+            history=HistoryPolicy.KEEP_LAST,
+            depth=1,
+        )
+        self.create_subscription(Image, self._image_topic, self._image_callback, sensor_qos)
+        self.create_subscription(PointCloud2, self._pointcloud_topic, self._cloud_callback, sensor_qos)
 
         self.get_logger().info(
             f'Subscribed image="{self._image_topic}", cloud="{self._pointcloud_topic}". '

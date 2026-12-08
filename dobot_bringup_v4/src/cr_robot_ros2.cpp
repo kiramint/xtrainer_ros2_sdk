@@ -487,6 +487,12 @@ void CRRobotRos2::pubFeedBackInfo()
 
     while (rclcpp::ok())
     {
+        // 无订阅者时跳过每臂 100Hz 的 60 字段 JSON 序列化，减少 mutex 竞争与 CPU 抖动
+        if (!kPublisherInfo || kPublisherInfo->get_subscription_count() == 0)
+        {
+            rate.sleep();
+            continue;
+        }
         realTimeData = commander_->getRealData();
         nlohmann::json root;
 

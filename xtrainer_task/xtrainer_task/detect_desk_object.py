@@ -53,6 +53,7 @@ import torch
 from ament_index_python.packages import get_package_share_directory
 from graspnetAPI import GraspGroup
 from rclpy.node import Node
+from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
 from sam2.automatic_mask_generator import SAM2AutomaticMaskGenerator
 from sensor_msgs.msg import Image, PointCloud2
 
@@ -201,9 +202,14 @@ class DetectDeskObjectNode(Node):
         self._frame_count = 0
 
         # ── 订阅 ───────────────────────────────────────────────
-        self.create_subscription(Image, self._image_topic, self._image_callback, 10)
+        sensor_qos = QoSProfile(
+            reliability=ReliabilityPolicy.BEST_EFFORT,
+            history=HistoryPolicy.KEEP_LAST,
+            depth=1,
+        )
+        self.create_subscription(Image, self._image_topic, self._image_callback, sensor_qos)
         self.create_subscription(
-            PointCloud2, self._pointcloud_topic, self._cloud_callback, 10
+            PointCloud2, self._pointcloud_topic, self._cloud_callback, sensor_qos
         )
 
         self.get_logger().info(

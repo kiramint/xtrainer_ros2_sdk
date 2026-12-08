@@ -42,20 +42,29 @@ def generate_launch_description():
         )
     )
     ld.add_action(DeclareBooleanLaunchArg("use_rviz", default_value=True))
+    ld.add_action(
+        DeclareBooleanLaunchArg(
+            "use_rsp",
+            default_value=False,
+            description="Start robot_state_publisher & static_virtual_joint_tfs (leave false when xtrainer driver is already running)",
+        )
+    )
 
-    # 1) 静态虚拟关节 TF
+    # 1) 静态虚拟关节 TF (仅独立无驱动仿真时启用，避免与 xtrainer.launch.py 的 TF 冲突)
     virtual_joints_launch = package_path / "launch/static_virtual_joint_tfs.launch.py"
     if virtual_joints_launch.exists():
         ld.add_action(
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(str(virtual_joints_launch)),
+                condition=IfCondition(LaunchConfiguration("use_rsp")),
             )
         )
 
-    # 2) robot_state_publisher
+    # 2) robot_state_publisher (默认关闭，xtrainer.launch.py 已启动唯一 RSP)
     ld.add_action(
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(str(package_path / "launch/rsp.launch.py")),
+            condition=IfCondition(LaunchConfiguration("use_rsp")),
         )
     )
 

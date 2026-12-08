@@ -37,20 +37,32 @@ void CRCommanderRos2::getToolVectorActual(double *val)
 
 void CRCommanderRos2::recvTask()
 {
-    uint32_t has_read;
+    auto next_rt_connect = std::chrono::steady_clock::time_point::min();
+    auto next_dash_connect = std::chrono::steady_clock::time_point::min();
+
     while (is_running_)
     {
+        const auto now = std::chrono::steady_clock::now();
+
         if (real_time_tcp_->isConnect())
         {
             try
             {
-                RealTimeData local_data;
+                RealTimeData local_data{};
                 uint8_t *tmpData = reinterpret_cast<uint8_t *>(&local_data);
-                if (real_time_tcp_->tcpRecv(tmpData, sizeof(RealTimeData), has_read, 5000))
+                if (real_time_tcp_->tcpRecvExact(tmpData, sizeof(RealTimeData), 2000))
                 {
-
                     if (local_data.len != 1440)
+                    {
+                        // 1440 字节帧头不对齐时立刻重连，避免 TCP 流永久失步导致 TF 冻结
+                        RCLCPP_WARN(
+                            rclcpp::get_logger("CRCommanderRos2"),
+                            "RealTime frame desync (len=%u != 1440), reconnecting real_time_tcp_",
+                            static_cast<unsigned int>(local_data.len));
+                        real_time_tcp_->disConnect();
+                        next_rt_connect = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
                         continue;
+                    }
 
                     mutex_.lock();
                     memcpy(real_time_data_.get(), &local_data, sizeof(RealTimeData));
@@ -68,10 +80,11 @@ void CRCommanderRos2::recvTask()
             catch (const TcpClientException &err)
             {
                 real_time_tcp_->disConnect();
-                std::cout << "tcp recv error :" << std::endl;
+                next_rt_connect = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+                std::cout << "tcp recv error : " << err.what() << std::endl;
             }
         }
-        else
+        else if (now >= next_rt_connect)
         {
             try
             {
@@ -79,12 +92,12 @@ void CRCommanderRos2::recvTask()
             }
             catch (const TcpClientException &err)
             {
-                std::cout << "tcp recv Error : %s" << std::endl;
-                sleep(3);
+                std::cout << "real_time tcp connect error : " << err.what() << std::endl;
+                next_rt_connect = std::chrono::steady_clock::now() + std::chrono::seconds(3);
             }
         }
 
-        if (!dash_board_tcp_->isConnect())
+        if (!dash_board_tcp_->isConnect() && std::chrono::steady_clock::now() >= next_dash_connect)
         {
             try
             {
@@ -92,10 +105,14 @@ void CRCommanderRos2::recvTask()
             }
             catch (const TcpClientException &err)
             {
-
-                std::cout << "tcp recv ERROR : %s" << std::endl;
-                sleep(3);
+                std::cout << "dashboard tcp connect error : " << err.what() << std::endl;
+                next_dash_connect = std::chrono::steady_clock::now() + std::chrono::seconds(3);
             }
+        }
+
+        if (!real_time_tcp_->isConnect())
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
     }
 }
@@ -123,7 +140,6 @@ void CRCommanderRos2::doTcpCmd(std::shared_ptr<TcpClient> &tcp, const char *cmd,
     err_id = -1;
     try
     {
-        uint32_t has_read;
         char buf[1024];
         memset(buf, 0, sizeof(buf));
 #if DEBUG
@@ -134,46 +150,28 @@ void CRCommanderRos2::doTcpCmd(std::shared_ptr<TcpClient> &tcp, const char *cmd,
 #endif
 
         tcp->tcpSend(cmd, strlen(cmd));
-        char *recv_ptr = buf;
-        const auto recv_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-        while (true)
+        if (!tcp->tcpRecvUntil(buf, sizeof(buf), ';', 5000))
         {
-            if (std::chrono::steady_clock::now() >= recv_deadline)
-            {
-                // 没有 ';' 就一直读会把 Dashboard 互斥锁占死, 后续 Enable/Disable 全部排队。
-                // 断开后由 recvTask 重连, 避免半包留在旧 socket 里污染下一条指令。
-                tcp->disConnect();
-                std::cout << "tcp cmd timeout: " << cmd << std::endl;
-                return;
-            }
-            bool err = tcp->tcpRecv(recv_ptr, 1024, has_read, 100);
-            if (!err)
-            {
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-                continue;
-            }
-            if (*(recv_ptr + strlen(recv_ptr) - 1) == ';')
-                break;
-
-            recv_ptr = recv_ptr + strlen(recv_ptr);
+            // 没有 ';' 就一直读会把 Dashboard 互斥锁占死, 后续 Enable/Disable 全部排队。
+            // 断开后由 recvTask 重连, 避免半包留在旧 socket 里污染下一条指令。
+            tcp->disConnect();
+            std::cout << "tcp cmd timeout: " << cmd << std::endl;
+            return;
         }
-        int data_len = strlen(buf);
-        for (int i = 0; i < data_len; i++)
+        std::string str(buf);
+        size_t comma = str.find(',');
+        if (comma != std::string::npos && comma > 0)
         {
-            if (buf[i] == '{')
-            {
-                std::string str(buf);
-                std::string result = str.substr(0, i-1);
-                int num = stringToInt(result);
-                err_id = num;
-#if DEBUG
-                std::cout << "ErrorID: " << result<< std::endl;
-#endif
-                break;
-            }
+            err_id = stringToInt(str.substr(0, comma));
         }
-
+        else
+        {
+            size_t brace = str.find('{');
+            if (brace != std::string::npos && brace > 0)
+                err_id = stringToInt(str.substr(0, brace));
+        }
 #if DEBUG
+        std::cout << "ErrorID: " << err_id << std::endl;
         std::cout << "tcp recv feedback : " << buf << std::endl;
 #endif
     }
@@ -192,7 +190,6 @@ void CRCommanderRos2::doTcpCmd_f(std::shared_ptr<TcpClient> &tcp, const char *cm
     err_id = -1;
     try
     {
-        uint32_t has_read;
         char buf[1024];
         memset(buf, 0, sizeof(buf));
 #if DEBUG
@@ -202,51 +199,28 @@ void CRCommanderRos2::doTcpCmd_f(std::shared_ptr<TcpClient> &tcp, const char *cm
         std::cout <<"time: "<<valueMS <<"  tcp send cmd :" << cmd << std::endl;
 #endif
         tcp->tcpSend(cmd, strlen(cmd));
-        char *recv_ptr = buf;
-        const auto recv_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-        while (true)
+        if (!tcp->tcpRecvUntil(buf, sizeof(buf), ';', 5000))
         {
-            if (std::chrono::steady_clock::now() >= recv_deadline)
-            {
-                tcp->disConnect();
-                std::cout << "tcp cmd timeout: " << cmd << std::endl;
-                return;
-            }
-            bool err = tcp->tcpRecv(recv_ptr, 1024, has_read, 100);
-            if (!err)
-            {
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-                continue;
-            }
-            if (*(recv_ptr + strlen(recv_ptr) - 1) == ';')
-                break;
-
-            recv_ptr = recv_ptr + strlen(recv_ptr);
+            tcp->disConnect();
+            std::cout << "tcp cmd timeout: " << cmd << std::endl;
+            return;
         }
-        int pose1 = 0;
-        int data_len = strlen(buf);
-        for (int i = 0; i < data_len; i++)
+        std::string str(buf);
+        size_t comma = str.find(',');
+        if (comma != std::string::npos && comma > 0)
         {
-            if (buf[i] == '{')
-            {
-                std::string str(buf);
-                std::string result = str.substr(0, i-1);
-                int num = stringToInt(result);
-                err_id = num;
-#if DEBUG
-                std::cout << "ErrorID: " << num<< std::endl;
-#endif
-                pose1 = i;
-            }
-            if (buf[i] == '}')
-            {
-                std::string str(buf);
-                std::string result = str.substr(pose1, i-pose1+1);
-                mode_id = result;
-                break;
-            }
+            err_id = stringToInt(str.substr(0, comma));
+        }
+        size_t pose1 = str.find('{');
+        size_t pose2 = str.find('}');
+        if (pose1 != std::string::npos && pose2 != std::string::npos && pose2 >= pose1)
+        {
+            if (err_id == -1 && pose1 > 0)
+                err_id = stringToInt(str.substr(0, pose1));
+            mode_id = str.substr(pose1, pose2 - pose1 + 1);
         }
 #if DEBUG
+        std::cout << "ErrorID: " << err_id << std::endl;
         std::cout << "tcp recv feedback : " << buf << std::endl;
 #endif
     }

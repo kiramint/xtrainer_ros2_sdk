@@ -20,6 +20,8 @@
 colcon-common-extensions
 pyyaml
 lark
+pyserial
+pyrealsense2
 
 # -----------------------------------------------------------------------------
 # 基础数值/图像库 (版本与 Ubuntu 24.04 系统包对齐, 强制 1.x ABI)

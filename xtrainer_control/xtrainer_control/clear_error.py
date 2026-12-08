@@ -1,44 +1,29 @@
 #!/usr/bin/env python3
 """
-一键清除双臂报警脚本。
+一键清除双臂报警脚本 — 可作为 ROS2 Node 运行
 
 Usage:
-    ros2 run xtrainer_control clear_error       # 默认 Arm1, Arm2
-    ros2 run xtrainer_control clear_error --ros-args -p namespaces:="['Arm1']"
+    ros2 run xtrainer_control clear_error
+    ros2 run xtrainer_control clear_error --ros-args -p arm:=Arm1
 """
 import sys
 
-import rclpy
-from rclpy.node import Node
-
-from xtrainer_control.robot_control import RobotController
+from xtrainer_control.robot_control import run_cli_action
 
 
-class ClearErrorNode(Node):
-    def __init__(self):
-        super().__init__("clear_error")
-        self.declare_parameter("namespaces", ["Arm1", "Arm2"])
-        namespaces = self.get_parameter("namespaces").get_parameter_value().string_array_value
-
-        ctrl = RobotController(self)
-        all_ok = True
-        for ns in namespaces:
-            if not ctrl.clear_error_arm(ns):
-                all_ok = False
-        if all_ok:
-            self.get_logger().info("All arms: clear error OK")
-        else:
-            self.get_logger().error("Some arms failed to clear error!")
-        sys.exit(0 if all_ok else 1)
+def _action(node, ctrl, namespaces, timeout):
+    node.get_logger().info(f"Clearing error on arms: {namespaces} (timeout={timeout}s each)")
+    ok = ctrl.clear_error_all(namespaces=namespaces, timeout=timeout)
+    if ok:
+        node.get_logger().info("All arms: clear error OK")
+    else:
+        node.get_logger().error("Some arms failed to clear error!")
+    return ok
 
 
-def main():
-    rclpy.init(args=sys.argv)
-    node = ClearErrorNode()
-    rclpy.spin_once(node, timeout_sec=0.1)
-    node.destroy_node()
-    rclpy.shutdown()
+def main(args=None):
+    return run_cli_action("clear_error", _action, default_timeout=10.0, args=args)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

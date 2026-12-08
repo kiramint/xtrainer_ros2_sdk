@@ -1,0 +1,137 @@
+# ==============================================================================
+# XTrainer 统一硬件配置文件
+#
+# 说明:
+#   - 管理双臂 IP/参数、左右夹爪舵机 ID/串口、RealSense 相机 SN/在线启用及手眼标定参数
+#   - 运行 `python3 scripts/hardware_select.py` 可自动识别夹爪串口并交互配置在线相机
+#   - 环境变量 XTRAINER_HARDWARE_CONFIG 可覆盖本文件路径
+# ==============================================================================
+
+arms:
+  Arm1:
+    side: left
+    ip_address: "192.168.5.1"
+    robot_type: "nova2"
+    trajectory_duration: 0.3
+    robot_node_name: "dobot_bringup_ros2"
+    joint_names:
+      - "J1_1"
+      - "J1_2"
+      - "J1_3"
+      - "J1_4"
+      - "J1_5"
+      - "J1_6"
+    publish_rate: 50.0
+    auto_enable: true
+    auto_enable_timeout: 60.0
+  Arm2:
+    side: right
+    ip_address: "192.168.5.2"
+    robot_type: "nova2"
+    trajectory_duration: 0.3
+    robot_node_name: "robot_node_name2"
+    joint_names:
+      - "J2_1"
+      - "J2_2"
+      - "J2_3"
+      - "J2_4"
+      - "J2_5"
+      - "J2_6"
+    publish_rate: 50.0
+    auto_enable: true
+    auto_enable_timeout: 60.0
+
+robot_state_publisher:
+  publish_frequency: 50.0
+
+grippers:
+  namespace: "gripper"
+  baudrate: 1000000
+  publish_rate: 20.0
+  torque_limit: 300
+  auto_detect_by_id: true
+  left:
+    enabled: true
+    servo_id: 21
+    port: "/dev/ttyUSB0"
+    serial_by_id: ""
+    min_pos: 1981
+    max_pos: 3069
+  right:
+    enabled: true
+    servo_id: 22
+    port: "/dev/ttyUSB1"
+    serial_by_id: ""
+    min_pos: 1981
+    max_pos: 3069
+
+aruco:
+  marker_id: 99
+  marker_size: 0.078
+  corner_refinement: "LINES"
+
+cameras:
+  top:
+    enabled: true
+    serial_no: "412622270884"
+    camera_name: "camera_top"
+    model: ""
+    color_profile: "1280x720x15"
+    depth_profile: "1280x720x15"
+    enable_filters: true
+    enable_pointcloud: true
+    calibration:
+      type: "eye_on_base"
+      name: "top_cam_cal"
+      robot_base_frame: "base_link"
+      robot_effector_frame: "L1_6"
+      tracking_base_frame: "camera_top_link"
+      tracking_marker_frame: "aruco_marker_top"
+  top_435:
+    enabled: false
+    serial_no: "233522074322"
+    camera_name: "camera_top_435"
+    model: "D435"
+    color_profile: "1280x720x15"
+    depth_profile: "1280x720x15"
+    enable_filters: false
+    enable_pointcloud: true
+    calibration:
+      type: "eye_on_base"
+      name: "top_435_cam_cal"
+      robot_base_frame: "base_link"
+      robot_effector_frame: "L1_6"
+      tracking_base_frame: "camera_top_435_link"
+      tracking_marker_frame: "aruco_marker_top_435"
+  left:
+    enabled: true
+    serial_no: "412622272023"
+    camera_name: "camera_left"
+    model: ""
+    color_profile: "1280x720x15"
+    depth_profile: "1280x720x15"
+    enable_filters: true
+    enable_pointcloud: true
+    calibration:
+      type: "eye_in_hand"
+      name: "left_cam_cal"
+      robot_base_frame: "base_link"
+      robot_effector_frame: "L1_6"
+      tracking_base_frame: "camera_left_link"
+      tracking_marker_frame: "aruco_marker_left"
+  right:
+    enabled: true
+    serial_no: "412622270837"
+    camera_name: "camera_right"
+    model: ""
+    color_profile: "1280x720x15"
+    depth_profile: "1280x720x15"
+    enable_filters: true
+    enable_pointcloud: true
+    calibration:
+      type: "eye_in_hand"
+      name: "right_cam_cal"
+      robot_base_frame: "base_link"
+      robot_effector_frame: "L2_6"
+      tracking_base_frame: "camera_right_link"
+      tracking_marker_frame: "aruco_marker_right"

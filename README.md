@@ -229,48 +229,40 @@ _DEFAULT_GDINO_CHECKPOINT = str(_GSAM2_ROOT / "gdino_checkpoints" / "groundingdi
 
 ### 软件调试
 
-#### 相机标定
+#### 硬件配置与相机标定
 
 > [!Note]
 >
-> * 此项目使用78mm宽的Origin ArUco Marker ID 99标定版，若您使用的标定版不一致，请修改`calibrate_<CAMERA>.launch.py`中的`aruco_single_params`
-> * 顶部相机为eye_on_base标定，请确保标定版夹在左机械臂夹爪上。左右手相机为eye_in_hand标定，请确保标定版在桌面上固定不动
-> * 如果rviz无法夹在标定程序，需要让rqt强制搜索插件`rqt --force-discover --list-plugins`
+> * 本项目使用统一硬件配置文件 `xtrainer_control/config/hardware_config.yaml` 管理双臂 IP、左右夹爪串口/舵机 ID、RealSense 相机 SN/在线启用开关及 ArUco 标定板参数。
+> * 此项目使用 78mm 宽的 Origin ArUco Marker ID 99 标定板，可在 `xtrainer_control/config/hardware_config.yaml` 中统一修改 `aruco` 参数。
+> * 顶部相机 (`top` / `top_435`) 为 `eye_on_base` 标定，请确保标定板夹在左机械臂夹爪上；左右手相机 (`left` / `right`) 为 `eye_in_hand` 标定，请确保标定板在桌面上固定不动。
+> * 如果 rqt 无法加载标定插件，可运行 `rqt --force-discover --list-plugins`。
 
-1. 修改以下文件中相机SN的定义
+1. 运行交互式硬件配置脚本，自动按舵机 ID (左=21, 右=22) 识别夹爪串口，并逐个打开当前在线的 RealSense 画面按键分配相机角色（未在线相机自动设为禁用，不启动）：
 
    ```shell
-   # 文件：
-   xtrainer_control/launch/start.launch.py
-   xtrainer_control/launch/calibrate_left.launch.py
-   xtrainer_control/launch/calibrate_top.launch.py
-   xtrainer_control/launch/calibrate_right.launch.py
-   
-   # 将相机参数修改为你自己的
-   launch_arguments={
-     # --- SN 绑定 ---
-     "serial_no": "'412622270884'", 	# 相机Seral number
-   }
+   python3 scripts/hardware_select.py
    ```
 
-2. 请按照以下流程启动相机标定程序
+2. 一键启动手眼标定（自动拉起机械臂驱动、进入拖拽示教模式、启动目标相机、ArUco 检测、easy_handeye2 标定界面与 `/aruco_single/result` 监控窗口）：
 
-```shell
-# 1. 启动机器人驱动
-ros2 launch cr_robot_ros2 xtrainer.launch.py
-# 2. 进入机器人示教模式
-ros2 launch xtrainer_control enable_and_drag.launch.py
-# 3. 启动标定程序
-ros2 launch xtrainer_control calibrate_<CAMERA>.launch.py
-```
+   ```shell
+   # side 支持 top / top_435 / left / right (或自定义角色名)
+   ros2 launch xtrainer_control calibrate.launch.py side:=top
+   ros2 launch xtrainer_control calibrate.launch.py side:=top_435
+   ros2 launch xtrainer_control calibrate.launch.py side:=left
+   ros2 launch xtrainer_control calibrate.launch.py side:=right
+   ```
 
-3. 当上面的软件启动完成后，需要再打开一个rqt窗口，并加载Image View，订阅`/aruco_single/result`话题:
+3. 标定完成后，一键启动手眼标定验证（同样自动拉起驱动、拖拽示教、目标相机、静态标定 TF 发布、验证界面与 `/aruco_single/result` 监控窗口）：
 
-<img src="./README.assets/image-20260817120134495.png" alt="image-20260817120134495" style="zoom:33%;" />
+   ```shell
+   ros2 launch xtrainer_control calibrate_evaluate.launch.py side:=top
+   ```
 
-4. 当ArUco码被识别后，程序就会弹出标定界面，点击Take sample即可拍摄一帧画面。需要反复移动机械臂，拍摄20张左右，然后点击Save保存标定结果。
+4. 当 ArUco 码被识别后，在标定界面点击 `Take sample` 采样约 20 组不同位姿并点击 `Save` 保存标定结果。
 
-5. 标定完成后运行`ros2 launch xtrainer_control start.launch.py`后，再启动rqt，使用TF Tree插件应该可以看到完整的TF树，如下图所示：![Snipaste_2026-07-24_16-04-30](./README.assets/Snipaste_2026-07-24_16-04-30.png)
+5. 标定完成后运行 `ros2 launch xtrainer_control start.launch.py`（仅启动在线相机）后，可在 rqt TF Tree 插件查看完整 TF 树：![Snipaste_2026-07-24_16-04-30](./README.assets/Snipaste_2026-07-24_16-04-30.png)
 
 > [!Tip]
 >
@@ -297,9 +289,13 @@ ros2 launch cr_robot_ros2 xtrainer.launch.py
 ### 机器人维护命令
 
 ```shell
-# 中途报警或关闭自动解锁后，手动再使能（正常启动不需要这一步）
+# 中途报警或关闭自动解锁后，手动再使能（也支持 arm:=Arm1|Arm2）
 ros2 launch xtrainer_control enable.launch.py
-# 双臂示教
+# 进入拖拽示教模式（要求机械臂已使能）
+ros2 launch xtrainer_control drag.launch.py
+# 退出拖拽示教模式
+ros2 launch xtrainer_control stop_drag.launch.py
+# 一键使能并进入拖拽示教
 ros2 launch xtrainer_control enable_and_drag.launch.py
 # 双臂错误清除(用于消除急停等异常信息)
 ros2 launch xtrainer_control clear_error.launch.py

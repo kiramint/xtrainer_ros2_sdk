@@ -985,3 +985,36 @@ if robot_mode == 9:  # Error
 - SDK 是 `mcp` 2.x 的 `MCPServer`，装在 `xtrainer_mcp/.vendor`（不进系统 Python）
 - 规划 `/plan_kinematic_path`，执行 `/execute_trajectory`，FK/IK/自碰撞走 move_group
 - 细节见 `xtrainer_mcp/README.md`
+
+
+---
+
+## 本次会话修改记录 (全链路 Bug 修复、统一硬件配置与一键标定, 2026-12-08)
+
+### Bug 1 修复 (`xtrainer_control` / `xtrainer_mcp`)
+
+- [x] **根因**: ROS 2 Jazzy `Executor.remove_node()` 不清空 `node.executor` weakref，导致调用一次 `rclpy.spin_once`/`spin_until_future_complete` 后 `node.executor` 永久残留为 `global_executor`，使 `RobotController._owns_executor()` 误判节点已挂常驻执行器，后续服务调用全部进入纯 `sleep` 死锁超时；同时 `enable_and_drag.py`/`clear_error.py`/`disable_arms.py` 未挂后台执行器且在 `__init__` 直接 `sys.exit`。
+- [x] `robot_control.py`: 新增 `has_active_executor(node)`（排除 `global_executor` 且校验 `node in ex.get_nodes()`）；超时清理 `remove_pending_request`；`enable_arm(..., exit_drag=True)` 在拖拽态自动先 `StopDrag`；`start_drag`/`stop_drag`/`clear_error_arm` 校验 `res == 0` 并轮询确认 `RobotMode` 切换；抽取 `run_cli_action` 统一后台 `SingleThreadedExecutor` 生命周期。
+- [x] 新增 `drag_arms.py` / `stop_drag_arms.py` 及 `drag.launch.py` / `stop_drag.launch.py`；全部控制 launch 支持 `arm:=both|Arm1|Arm2`。
+- [x] `xtrainer_mcp/node.py`: `wait_future` 同步改用 `has_active_executor(self)`。
+
+### Bug 2 修复 (`xtrainer_gripper`)
+
+- [x] **根因**: `gripper_open_arms`/`gripper_close_arms` 开头调用 `controller.spin_once()` 同样触发 `node.executor` 残留导致 `_ensure_subscriber()` 发现停滞；且 `publish()` 后 `<1ms` 即销毁节点未等 FastDDS ACK；另串口写死易调换且单线程执行器易被离线串口阻塞。
+- [x] `gripper_control.py`: 修正 `_has_active_executor()` 并覆盖 `_spin_a_bit`/`wait_position`/`wait_status`/`spin_once`（消除任务节点双 executor 相机延迟隐患）；新增 `flush()` (`wait_for_all_acked`)。
+- [x] `gripper_open_arms.py` / `gripper_close_arms.py` + launch: 改用后台 `SingleThreadedExecutor` + `flush()` + `side`/`wait` 参数。
+- [x] `gripper_node.py`: 新增 `resolve_gripper_ports()` 按舵机 ID (21/22) 动态核验与重绑串口；单侧离线平滑降级 `OFFLINE` 不崩溃；主执行器改为 `MultiThreadedExecutor` + 回调组隔离。
+
+### Bug 3 修复 (TF 树延迟与相机延迟)
+
+- [x] `dobot_bringup_v4` (`tcp_socket.h/cpp`, `command.cpp`, `cr_robot_ros2.cpp`): 拆分二进制 `tcpRecvExact`（绝不因 `0x3B ';'` 提前截断 1440B 实时包）与 ASCII `tcpRecvUntil`；帧头 `len != 1440` 时主动重连对齐边界；断线重连改冷却时间戳不再 `sleep(3)` 阻塞实时流；`FeedInfo` 无订阅者时跳过 100Hz JSON 序列化。
+- [x] `dobot_bringup_v4/launch/xtrainer.launch.py`: 读取统一配置并为 `robot_state_publisher` 显式设 `publish_frequency: 50.0`（解除 Jazzy 默认 20Hz 节流）。
+- [x] `xtrainer_moveit/launch/demo.launch.py`: 新增 `use_rsp`（默认 `false`），防止与驱动重复启动第二个 RSP 导致 `/tf` 冲突。
+- [x] `xtrainer_control/launch/start.launch.py`: 按统一配置仅启动 `enabled=true` 且当前 USB 在线的 RealSense 相机及点云，统一使用 `1280x720x15` 避免 USB/DDS 带宽过载与离线相机轮询卡顿。
+- [x] `xtrainer_task`: 补齐 `start_open_bottle`/`start_insert_straw`/`detect_desk_object`/`graspnet_sam*_test` 的 `_SENSOR_QOS (BEST_EFFORT, KEEP_LAST(1))` 与 120s TF 缓存。
+
+### 统一硬件配置、硬件选择脚本与一键手眼标定
+
+- [x] 新增 `xtrainer_control/config/hardware_config.yaml` + `xtrainer_control/xtrainer_control/hardware_config.py`。
+- [x] 新增 `scripts/hardware_select.py`（自动按舵机 ID 匹配夹爪串口 + 逐个打开在线 RealSense 画面按键选角，仅启用在线相机）。
+- [x] 合并 4 个旧标定文件为 `calibrate.launch.py side:=top|top_435|left|right`，同步重构 `calibrate_evaluate.launch.py side:=...`（修复 `image_is_rectified: False`），均一键拉起驱动、自动拖拽示教、相机、ArUco、标定/验证界面与 `/aruco_single/result` 的 `rqt_image_view`。

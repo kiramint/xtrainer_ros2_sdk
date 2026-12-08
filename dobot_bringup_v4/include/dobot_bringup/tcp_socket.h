@@ -82,9 +82,19 @@ public:
     void tcpSend(const void *buf, uint32_t len);
 
     /**
-     * tcpRecv
+     * tcpRecv (legacy)
      */
     bool tcpRecv(void *buf, uint32_t len, uint32_t &has_read, uint32_t timeout);
+
+    /**
+     * 精确读取固定长度二进制字节流 (绝不因 0x3B ';' 提前截断，专供 30004 端口实时包使用)
+     */
+    bool tcpRecvExact(void *buf, uint32_t len, uint32_t timeout_ms);
+
+    /**
+     * 读取以分隔符结尾的 ASCII 响应 (如 Dashboard 29999 端口以 ';' 结尾的反馈)
+     */
+    bool tcpRecvUntil(char *buf, uint32_t buf_cap, char delim, uint32_t total_timeout_ms);
 
     std::string toString();
 };

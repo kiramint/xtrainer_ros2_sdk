@@ -12,7 +12,7 @@ from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.node import Node
 from sensor_msgs.msg import JointState
 
-from xtrainer_control.robot_control import RobotController
+from xtrainer_control.robot_control import RobotController, has_active_executor
 from xtrainer_gripper.gripper_control import GripperController
 
 from xtrainer_mcp.cameras import CameraHub
@@ -114,8 +114,8 @@ class XTrainerMcpNode(Node):
         self.get_logger().info("xtrainer_mcp 已连接 ROS 图，等待 agent 调用")
 
     def wait_future(self, future, timeout: float) -> bool:
-        """节点已经挂在 executor 上时只轮询 future，避免再 spin 一次。"""
-        if self.executor is not None:
+        """节点已经挂在常驻 executor 上时只轮询 future，避免再 spin 一次。"""
+        if has_active_executor(self):
             deadline = time.monotonic() + timeout
             while not future.done():
                 if time.monotonic() >= deadline or not rclpy.ok():

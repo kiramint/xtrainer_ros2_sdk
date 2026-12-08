@@ -79,6 +79,7 @@ data: int32
 | `"CLOSED"` | 已完全闭合 (position > 0.95) |
 | `"MOVING"` | 运动中 (0.05 ≤ position ≤ 0.95) |
 | `"ERROR"` | 通信异常（位置读取失败） |
+| `"OFFLINE"` | 该侧夹爪禁用或串口未连接（离线降级，不阻塞另一侧） |
 
 ### 1.5 `torque` — 运行时力矩限制
 
@@ -125,6 +126,10 @@ data: int32
 | `right_servo_max_pos` | int | `3069` | 右夹爪张开位置 |
 | `publish_rate` | float | `20.0` | 状态发布频率 (Hz) |
 | `torque_limit` | int | `300` | 力矩限制 (0~1000) |
+| `auto_detect_by_id` | bool | `true` | 启动时按舵机 ID 自动核验/重绑串口（防止 `/dev/ttyUSB0/1` 调换） |
+| `left_enabled` / `right_enabled` | bool | `true` | 是否启用对应侧夹爪 |
+
+> **统一配置**：参数默认自动从 `xtrainer_control/config/hardware_config.yaml` 加载，也可通过 `python3 scripts/hardware_select.py` 一键扫描写入。
 
 > **注意**: `servo_min_pos` 为闭合位置（舵机角度下限），`servo_max_pos` 为张开位置（舵机角度上限）。映射关系：`0.0`（张开）→ `servo_max_pos`，`1.0`（闭合）→ `servo_min_pos`。
 
@@ -252,11 +257,12 @@ ros2 run xtrainer_gripper gripper_close_arms --ros-args -p speed:=0.5
 ros2 run xtrainer_gripper gripper_close_arms --ros-args -p wait:=true
 ```
 
-对应 launch 文件（自动启动一次性节点，只暴露 `speed` 参数）：
+对应 launch 文件（自动启动一次性节点，支持 `side`、`speed`、`wait` 参数）：
 
 ```bash
 ros2 launch xtrainer_gripper gripper_open.launch.py
-ros2 launch xtrainer_gripper gripper_close.launch.py speed:=0.5
+ros2 launch xtrainer_gripper gripper_open.launch.py side:=left speed:=0.5
+ros2 launch xtrainer_gripper gripper_close.launch.py speed:=0.5 wait:=true
 ```
 
 **CLI 参数**（`--ros-args -p` 传入）:

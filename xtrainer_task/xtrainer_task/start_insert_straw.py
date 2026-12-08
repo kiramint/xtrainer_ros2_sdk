@@ -27,7 +27,7 @@ from moveit.planning import MoveItPy
 from rclpy.callback_groups import (MutuallyExclusiveCallbackGroup,
                                    ReentrantCallbackGroup)
 from rclpy.node import Node
-from rclpy.qos import DurabilityPolicy, QoSProfile
+from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
 from scipy.spatial.transform import Rotation as R
 from sensor_msgs.msg import CameraInfo, Image
 from visualization_msgs.msg import Marker
@@ -42,6 +42,11 @@ _DEPTH_ENCODINGS = {"16UC1", "mono16"}
 # 彩色 / 对齐深度话题模板
 _COLOR_TOPIC_TEMPLATE = "/camera/{name}/color/image_raw"
 _DEPTH_TOPIC_TEMPLATE = "/camera/{name}/aligned_depth_to_color/image_raw"
+_SENSOR_QOS = QoSProfile(
+    reliability=ReliabilityPolicy.BEST_EFFORT,
+    history=HistoryPolicy.KEEP_LAST,
+    depth=1,
+)
 
 _CAMERA_NAMES = ("camera_top", "camera_left", "camera_right")
 
@@ -237,7 +242,9 @@ class XTrainerTask(Node):
         self._camera_info_lock = threading.Lock()
 
         # ── TF2 缓冲与监听器 ──
-        self._tf_buffer = tf2_ros.Buffer()
+        self._tf_buffer = tf2_ros.Buffer(
+            cache_time=rclpy.duration.Duration(seconds=120)
+        )
         self._tf_listener = tf2_ros.TransformListener(self._tf_buffer, self)
 
         self._camera_cb_group = ReentrantCallbackGroup()   # 相机回调组，允许并发/独立于 launch
@@ -250,7 +257,7 @@ class XTrainerTask(Node):
             self.create_subscription(
                 Image, color_topic,
                 lambda msg, cam=name: self._color_callback(cam, msg),
-                10,
+                _SENSOR_QOS,
                 callback_group=self._camera_cb_group,
             )
             self.get_logger().info(f"Subscribed color: {color_topic}")
@@ -259,7 +266,7 @@ class XTrainerTask(Node):
             self.create_subscription(
                 Image, depth_topic,
                 lambda msg, cam=name: self._depth_callback(cam, msg),
-                10,
+                _SENSOR_QOS,
                 callback_group=self._camera_cb_group,
             )
             self.get_logger().info(f"Subscribed depth: {depth_topic}")

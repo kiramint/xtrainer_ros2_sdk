@@ -1,4 +1,6 @@
 #include <dobot_bringup/tcp_socket.h>
+#include <chrono>
+#include <algorithm>
 
 TcpClient::TcpClient(std::string ip, uint16_t port) : fd_(-1), port_(port), ip_(std::move(ip)), is_connected_(false)
 {
@@ -125,6 +127,128 @@ bool TcpClient::tcpRecv(void *buf, uint32_t len, uint32_t &has_read, uint32_t ti
         //std::cout << "sbfeed:" << has_read << std::endl;
     }
     return true;
+}
+
+bool TcpClient::tcpRecvExact(void *buf, uint32_t len, uint32_t timeout_ms)
+{
+    if (!is_connected_ || fd_ < 0)
+        throw TcpClientException("tcp is disconnected");
+
+    uint8_t *tmp = static_cast<uint8_t *>(buf);
+    uint32_t remaining = len;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+
+    while (remaining > 0)
+    {
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= deadline)
+            return false;
+
+        const auto left_ms = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
+        const int64_t wait_ms = std::max<int64_t>(1, left_ms);
+
+        fd_set read_fds;
+        FD_ZERO(&read_fds);
+        FD_SET(fd_, &read_fds);
+
+        timeval tv = {};
+        tv.tv_sec = static_cast<time_t>(wait_ms / 1000);
+        tv.tv_usec = static_cast<suseconds_t>((wait_ms % 1000) * 1000);
+
+        int err = ::select(fd_ + 1, &read_fds, nullptr, nullptr, &tv);
+        if (err < 0)
+        {
+            if (errno == EINTR)
+                continue;
+            disConnect();
+            throw TcpClientException(toString() + std::string(" select() : ") + strerror(errno));
+        }
+        else if (err == 0)
+        {
+            return false;
+        }
+
+        const int n = static_cast<int>(::read(fd_, tmp, remaining));
+        if (n < 0)
+        {
+            if (errno == EINTR)
+                continue;
+            disConnect();
+            throw TcpClientException(toString() + std::string(" ::read() ") + strerror(errno));
+        }
+        else if (n == 0)
+        {
+            disConnect();
+            throw TcpClientException(toString() + std::string(" tcp server has disconnected"));
+        }
+
+        tmp += n;
+        remaining -= static_cast<uint32_t>(n);
+    }
+    return true;
+}
+
+bool TcpClient::tcpRecvUntil(char *buf, uint32_t buf_cap, char delim, uint32_t total_timeout_ms)
+{
+    if (buf_cap < 2)
+        return false;
+    if (!is_connected_ || fd_ < 0)
+        throw TcpClientException("tcp is disconnected");
+
+    memset(buf, 0, buf_cap);
+    uint32_t offset = 0;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(total_timeout_ms);
+
+    while (offset < buf_cap - 1)
+    {
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= deadline)
+            return false;
+
+        const auto left_ms = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
+        const int64_t wait_ms = std::min<int64_t>(100, std::max<int64_t>(1, left_ms));
+
+        fd_set read_fds;
+        FD_ZERO(&read_fds);
+        FD_SET(fd_, &read_fds);
+
+        timeval tv = {};
+        tv.tv_sec = static_cast<time_t>(wait_ms / 1000);
+        tv.tv_usec = static_cast<suseconds_t>((wait_ms % 1000) * 1000);
+
+        int err = ::select(fd_ + 1, &read_fds, nullptr, nullptr, &tv);
+        if (err < 0)
+        {
+            if (errno == EINTR)
+                continue;
+            disConnect();
+            throw TcpClientException(toString() + std::string(" select() : ") + strerror(errno));
+        }
+        else if (err == 0)
+        {
+            continue;
+        }
+
+        const int n = static_cast<int>(::read(fd_, buf + offset, (buf_cap - 1) - offset));
+        if (n < 0)
+        {
+            if (errno == EINTR)
+                continue;
+            disConnect();
+            throw TcpClientException(toString() + std::string(" ::read() ") + strerror(errno));
+        }
+        else if (n == 0)
+        {
+            disConnect();
+            throw TcpClientException(toString() + std::string(" tcp server has disconnected"));
+        }
+
+        offset += static_cast<uint32_t>(n);
+        buf[offset] = '\0';
+        if (memchr(buf, delim, offset) != nullptr)
+            return true;
+    }
+    return false;
 }
 
 std::string TcpClient::toString()
