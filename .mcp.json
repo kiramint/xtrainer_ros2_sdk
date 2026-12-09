@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "xtrainer": {
+      "command": "bash",
+      "args": [
+        "-c",
+        "ROOT=\"$(git rev-parse --show-toplevel 2>/dev/null || pwd)\"; exec \"$ROOT/scripts/run_xtrainer_mcp.sh\""
+      ]
+    }
+  }
+}

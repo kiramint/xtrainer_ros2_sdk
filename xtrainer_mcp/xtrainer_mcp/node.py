@@ -255,6 +255,7 @@ class XTrainerMcpNode(Node):
                 self.gripper.open_both(speed)
             else:
                 self.gripper.open(side, speed)
+            self.gripper.flush(_sides(side), timeout=0.5)
             return {"ok": True, "action": "open", "side": side, "speed": speed}
 
         return self._guarded(send)
@@ -267,6 +268,7 @@ class XTrainerMcpNode(Node):
                 self.gripper.close_both(speed)
             else:
                 self.gripper.close(side, speed)
+            self.gripper.flush(_sides(side), timeout=0.5)
             return {"ok": True, "action": "close", "side": side, "speed": speed}
 
         _sides(side)
@@ -325,6 +327,40 @@ class XTrainerMcpNode(Node):
             results = {}
             for name in names:
                 ok = bool(self.robot.disable_arm(name))
+                mode = self.robot.get_robot_mode(name, timeout=3.0)
+                results[name] = {
+                    "ok": ok,
+                    "mode": mode,
+                    "mode_name": _MODE_NAMES.get(mode, str(mode)),
+                }
+            return {"ok": all(item["ok"] for item in results.values()), "arms": results}
+
+        return self._guarded(send)
+
+    def start_drag(self, arm: str = "both") -> dict:
+        names = _arms(arm)
+
+        def send():
+            results = {}
+            for name in names:
+                ok = bool(self.robot.start_drag(name))
+                mode = self.robot.get_robot_mode(name, timeout=3.0)
+                results[name] = {
+                    "ok": ok,
+                    "mode": mode,
+                    "mode_name": _MODE_NAMES.get(mode, str(mode)),
+                }
+            return {"ok": all(item["ok"] for item in results.values()), "arms": results}
+
+        return self._guarded(send)
+
+    def stop_drag(self, arm: str = "both") -> dict:
+        names = _arms(arm)
+
+        def send():
+            results = {}
+            for name in names:
+                ok = bool(self.robot.stop_drag(name))
                 mode = self.robot.get_robot_mode(name, timeout=3.0)
                 results[name] = {
                     "ok": ok,

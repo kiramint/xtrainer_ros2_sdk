@@ -17,9 +17,10 @@
 |xtrainer_description|Xtrainer URDF & Meshes|🆗|
 |xtrainer_gripper|Xtrainer 夹爪|🆗|
 |xtrainer_task|Xtrainer Demo任务|🆗|
-|xtrainer_moveit|Xtrainer Moveit 配置包|🆗|
+|xtrainer_moveit|Xtrainer MoveIt 配置包|🆗|
+|xtrainer_mcp|Xtrainer Agent MCP 服务|🆗|
 |graspnet|GraspNet 集成包|🆗|
-|realsense-ros|Realsense Camera|📦（SubModule）|
+|realsense-ros|RealSense Camera|📦（SubModule）|
 |easy_handeye2|手眼标定|📦（SubModule）|
 
 > [!IMPORTANT]
@@ -29,13 +30,13 @@
 ## 安装
 
 1. 克隆本仓库，并拉取submodule：`git submodule update --init`
-1. 安装Ubuntu 24.04 + ROS2 Jazzy
+2. 安装Ubuntu 24.04 + ROS2 Jazzy
 
 ```shell
 sudo apt install ros-jazzy-desktop-full ros-dev-tools
 ```
 
-2. 安装必要软件包
+3. 安装必要软件包
 
 ```shell
 sudo apt install ros-jazzy-trac-ik-kinematics-plugin
@@ -46,7 +47,7 @@ sudo apt install ros-jazzy-realsense2\*
 sudo apt install ros-jazzy-aruco\*
 ```
 
-3. 按照官方教程安装以下软件：
+4. 按照官方教程安装以下软件：
 
    1. Miniconda/CondaForge：https://docs.anaconda.net.cn/miniconda/install/
 
@@ -61,21 +62,21 @@ sudo apt install ros-jazzy-aruco\*
 > export HF_ENDPOINT=https://hf-mirror.com # HF-MIRROR，国内Huggingface代理
 > ```
 
-4. 配置用户权限与Udev rules：
+5. 配置用户权限与Udev rules：
 
 ```shell
 sudo usermod -aG dialout,plugdev,video <USERNAME>
-sudo xtrainer_gripper/setup_udev.sh
+sudo ./xtrainer_gripper/setup_udev.sh
 ```
 
-5. 创建并激活conda环境：
+6. 创建并激活conda环境：
 
 ```shell
 conda create -n xtrainer_env python=3.12
 conda activate xtrainer_env
 ```
 
-6. 安装Python软件包：
+7. 安装Python软件包：
 
 ```shell
 pip install -r requirements.txt
@@ -83,19 +84,19 @@ pip install -r requirements.txt
 
 > [!IMPORTANT]
 >
-> * 请务必确保`which colcon`的路径在：`/<PATH_TO_CONDA>/miniconda3/envs/xtrainer_env_test/bin/colcon`下，防止shellbang错误无法加载conda环境
+> * 请务必确保`which colcon`的路径在：`/<PATH_TO_CONDA>/miniconda3/envs/xtrainer_env/bin/colcon`下，防止shebang错误无法加载conda环境
 > * 请确保numpy版本为1.26.4，scipy版本为1.13.1
 
-7. 按照官方教程安装GroundingDINO与SAM2（如果不使用XtrainerTask中的Demo则无需安装）
+8. 按照官方教程安装GroundingDINO与SAM2（如果不使用XtrainerTask中的Demo则无需安装）
 
-   1. Pytorch: https://pytorch.org/get-started/locally/ (建议安装2.13.0， CUDA12.6)
+   1. PyTorch: https://pytorch.org/get-started/locally/ (建议安装2.13.0， CUDA12.6)
    2. GroundingDINO：https://github.com/IDEA-Research/GroundingDINO
    3. SAM2：https://github.com/facebookresearch/sam2
    4. 安装GraspNet（可选）：https://github.com/graspnet/graspnet-baseline
 
 > [!important]
 >
-> 实际上，以上几个库按照官方教程安装都十分困难，本教材采用如下安装方式：
+> 实际上，以上几个库按照官方教程安装都十分困难，本教程采用如下安装方式：
 >
 > * GroundingDINO&SAM2:
 >
@@ -120,7 +121,7 @@ pip install -r requirements.txt
 >
 > * 修复 GroundingDINO `_C.so` 动态库链接
 >
->   `pip install -e .` 编译出的 `groundingdino/_C*.so` 的 RPATH 会被硬编码为 `$CONDA_PREFIX/lib`，但 pip 安装的 PyTorch 库实际位于 `site-packages/torch/lib`，运行时找不到 > `libc10.so` 等依赖。该加载失败被 `ms_deform_attn.py` 的 `try/except` 静默吞掉，最终在模型推理时报 `NameError: name '_C' is not defined`。在 conda env 激活状态下执行以下命> 令建立软链即可修复：
+>   `pip install -e .` 编译出的 `groundingdino/_C*.so` 的 RPATH 会被硬编码为 `$CONDA_PREFIX/lib`，但 pip 安装的 PyTorch 库实际位于 `site-packages/torch/lib`，运行时找不到 `libc10.so` 等依赖。该加载失败被 `ms_deform_attn.py` 的 `try/except` 静默吞掉，最终在模型推理时报 `NameError: name '_C' is not defined`。在 conda env 激活状态下执行以下命令建立软链即可修复：
 >
 >   ```shell
 >   CONDA_LIB="$CONDA_PREFIX/lib"
@@ -137,25 +138,25 @@ pip install -r requirements.txt
 > * GraspNet（可选）
 >
 >   * 官方项目安装比较困难，且存在一定的兼容性问题，最好安装我修改后的第三方版本：https://github.com/kiramint/graspnet-baseline 本项目基于此版本进行测试。
->   * 安装我仓库中的README.md安装就好，但是请确认安装后几个库的版本与之前手动安装的一致
+>   * 按照我仓库中的README.md安装就好，但是请确认安装后几个库的版本与之前手动安装的一致
 
 > [!Note]
 >
-> 本项目使用官方预训练模型，请安装官方仓库中的教程运行`download_ckpts.sh`，GraspNet的Checkpoint由于非常小，已经包含到Git仓库中
+> 本项目使用官方预训练模型，请按照官方仓库中的教程运行`download_ckpts.sh`，GraspNet的Checkpoint由于非常小，已经包含到Git仓库中
 
 > [!Tip]
 >
 > * PyTorch 升级或重新编译 `_C.so` 后，若库版本号变化（如 `libcudnn.so.9`→`.10`）需重新执行上述命令
 > * `ms_deform_attn.py` 在重新编译后可能被 git 覆盖回 `from grounding_dino.groundingdino import _C`，需重新执行前面的 sed 命令
 
-8. 编译项目
+9. 编译项目
 
-```shel
+```shell
 colcon build
 source ./install/setup.<YOUR_SHELL>
 ```
 
-9. 修改代码中模型位置参数
+10. 修改代码中模型位置参数
 
 * 打开`xtrainer_task/xtrainer_task/dino_wrapper.py`修改以下参数
 
@@ -266,10 +267,10 @@ _DEFAULT_GDINO_CHECKPOINT = str(_GSAM2_ROOT / "gdino_checkpoints" / "groundingdi
 
 > [!Tip]
 >
-> * 请确保标定版清晰且平整，建议使用相片纸打印或直接购买成品标定版
+> * 请确保标定板清晰且平整，建议使用相片纸打印或直接购买成品标定板
 > * 标定程序只会启动单个需要标定的相机。当正式运行程序时，会启动三个相机，此时USB带宽将达到15Gbps，建议尽量将相机分别插在不同的USB根集线器上，防止相机与USB控制器崩溃
 > * easy_handeye2似乎与深度学习环境不兼容，建议在conda环境外编译运行标定程序
-> * 标定过程中需确保ArUco码识别结果稳定不抖动后再标定，否则可能会影响标定精度。完成标定好可以参考easy_handeye2运行evaluation，检验标定准确性
+> * 标定过程中需确保ArUco码识别结果稳定不抖动后再标定，否则可能会影响标定精度。完成标定后可以运行 `calibrate_evaluate.launch.py` 或参考 easy_handeye2 运行 evaluation，检验标定准确性
 > * 标定结果在：`~/.ros2/easy_handeye2/calibrations/`下，若存在则会启动标定结果发布程序
 
 ## 运行
@@ -305,9 +306,9 @@ ros2 launch xtrainer_control disable.launch.py
 
 > [!TIP]
 >
-> 如果去要取消示教，请按下机械臂末端的按钮
+> 如果要取消示教，可运行 `stop_drag.launch.py` 或按下机械臂末端的按钮
 >
-> 可以在未启动机器人驱动的情况下使用：https://github.com/kiramint/xtrainer_toolkit启动机械臂，或进行清除错误，拖动示教等操作
+> 可以在未启动机器人驱动的情况下使用：https://github.com/kiramint/xtrainer_toolkit 启动机械臂，或进行清除错误、拖动示教等操作
 
 ### MoveIt2
 
@@ -354,11 +355,11 @@ ros2 run xtrainer_task dino_test --ros-args -p prompt:="bottle" -p image_topic:=
 # 饮品瓶盖精准拧开
 ros2 launch xtrainer_task start_open_bottle.launch.py
 # 吸管精准插入饮品
-ros2 launch xtrainer_task start_insert——straw.launch.py
+ros2 launch xtrainer_task start_insert_straw.launch.py
 # 废料稳定抓取
-ros2 launch xtrainer_task start_grasp——plane.launch.py
+ros2 launch xtrainer_task start_grasp_plane.launch.py
 # 废料稳定抓取+空中传递
-ros2 launch xtrainer_task start_grasp——plane_handover.launch.py
+ros2 launch xtrainer_task start_grasp_plane_handover.launch.py
 ```
 
 ## 关键命名空间、话题与服务
@@ -371,10 +372,11 @@ ros2 launch xtrainer_task start_grasp——plane_handover.launch.py
 /Arm1_controller/follow_joint_trajectory # 机械臂1 Moveit simple controller
 /Arm2_controller/follow_joint_trajectory # 机械臂2 Moveit simple controller
 /camera/camera_top # 顶部相机
+/camera/camera_top_435 # 顶部 D435 相机（可选）
 /camera/camera_left # 左相机
 /camera/camera_right # 右相机
 /gripper/left # 左夹爪
-/gripper/left # 右夹爪
+/gripper/right # 右夹爪
 ```
 
 ### 服务
@@ -390,12 +392,12 @@ ros2 service call /Arm2/dobot_bringup_ros2/srv/EnableRobot dobot_msgs_v4/srv/Ena
 ros2 service call /Arm1/dobot_bringup_ros2/srv/DisableRobot dobot_msgs_v4/srv/DisableRobot
 ros2 service call /Arm2/dobot_bringup_ros2/srv/DisableRobot dobot_msgs_v4/srv/DisableRobot
 # Clear Error
-ros2 service call /Arm1/dobot_bringup_ros2/srv/DisableRobot dobot_msgs_v4/srv/ClearError
-ros2 service call /Arm2/dobot_bringup_ros2/srv/DisableRobot dobot_msgs_v4/srv/ClearError
+ros2 service call /Arm1/dobot_bringup_ros2/srv/ClearError dobot_msgs_v4/srv/ClearError
+ros2 service call /Arm2/dobot_bringup_ros2/srv/ClearError dobot_msgs_v4/srv/ClearError
 # Start Drag
 ros2 service call /Arm1/dobot_bringup_ros2/srv/StartDrag dobot_msgs_v4/srv/StartDrag
-ros2 service call /Arm1/dobot_bringup_ros2/srv/StartDrag dobot_msgs_v4/srv/StartDrag
+ros2 service call /Arm2/dobot_bringup_ros2/srv/StartDrag dobot_msgs_v4/srv/StartDrag
 # Stop Drag
-ros2 service call /Arm1/dobot_bringup_ros2/srv/StopDrag dobot_msgs_v4/srv/StopDrags
 ros2 service call /Arm1/dobot_bringup_ros2/srv/StopDrag dobot_msgs_v4/srv/StopDrag
+ros2 service call /Arm2/dobot_bringup_ros2/srv/StopDrag dobot_msgs_v4/srv/StopDrag
 ```

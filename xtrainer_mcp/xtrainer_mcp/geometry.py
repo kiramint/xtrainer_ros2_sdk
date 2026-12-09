@@ -21,7 +21,27 @@ ARM_LINKS = {
     "Arm1": {"tcp": "L1_gripper_tcp", "tip": "L1_gripper_tip"},
     "Arm2": {"tcp": "L2_gripper_tcp", "tip": "L2_gripper_tip"},
 }
-CAMERAS = ("camera_top", "camera_left", "camera_right")
+_DEFAULT_CAMERAS = ("camera_top", "camera_top_435", "camera_left", "camera_right")
+
+
+def _discover_cameras() -> tuple[str, ...]:
+    names = list(_DEFAULT_CAMERAS)
+    try:
+        from xtrainer_control.hardware_config import load_hardware_config
+
+        cfg = load_hardware_config()
+        for cam_cfg in (cfg.get("cameras") or {}).values():
+            if not isinstance(cam_cfg, dict):
+                continue
+            cname = str(cam_cfg.get("camera_name", "")).strip()
+            if cname and cname not in names:
+                names.append(cname)
+    except Exception:
+        pass
+    return tuple(names)
+
+
+CAMERAS = _discover_cameras()
 OPTICAL_FRAMES = {name: f"{name}_color_optical_frame" for name in CAMERAS}
 
 PLAN_JSON_MAX_POINTS = 200

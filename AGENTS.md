@@ -1018,3 +1018,46 @@ if robot_mode == 9:  # Error
 - [x] 新增 `xtrainer_control/config/hardware_config.yaml` + `xtrainer_control/xtrainer_control/hardware_config.py`。
 - [x] 新增 `scripts/hardware_select.py`（自动按舵机 ID 匹配夹爪串口 + 逐个打开在线 RealSense 画面按键选角，仅启用在线相机）。
 - [x] 合并 4 个旧标定文件为 `calibrate.launch.py side:=top|top_435|left|right`，同步重构 `calibrate_evaluate.launch.py side:=...`（修复 `image_is_rectified: False`），均一键拉起驱动、自动拖拽示教、相机、ArUco、标定/验证界面与 `/aruco_single/result` 的 `rqt_image_view`。
+
+
+---
+
+## Agent 直接控制机械臂规范 (MCP 自动发现与自注册兜底)
+
+当用户要求 **直接控制 XTrainer 机械臂、夹爪或查看相机执行抓放/运动任务** 时，严格按以下协议执行：
+
+### 1. 自动发现架构 (已内置于仓库)
+
+- **Antigravity 工作区自动发现**:
+  - `.agents/plugins/xtrainer/plugin.json` + `.agents/plugins/xtrainer/mcp_config.json` — 打开仓库时自动注册 `xtrainer` stdio MCP Server（提供 25 个工具）。
+  - `.agents/skills.json` — 自动挂载 `xtrainer_mcp/skills/robot-manipulate/SKILL.md`。
+- **Claude Code / 通用 MCP 客户端**:
+  - 仓库根目录 `.mcp.json` 自动声明同名 `xtrainer` MCP Server。
+- **便携启动包装脚本**: `scripts/run_xtrainer_mcp.sh`
+  - 自动定位仓库根目录（不硬编码绝对路径）、隔离 Conda 防止 `rclpy` ABI 冲突、缺少 `xtrainer_mcp/.vendor` 时自动安装 `mcp` SDK，且全程重定向准备输出到 `stderr` 保持 `stdout` 纯净。
+
+### 2. 直接控制机械臂标准流程
+
+1. **先读作业规范**：阅读 `xtrainer_mcp/skills/robot-manipulate/SKILL.md` 与 `xtrainer_mcp/README.md`（抓放一律使用 `link="tip"`、先 `plan_*` + `check_plan` 再 `execute_plan`、手腕相机作为三维测量源）。
+2. **确认底层 ROS 2 图在线**：检查 `ros2 node list` 是否已有 `/move_group` 和双臂驱动节点；若尚未运行，先在后台守护启动：
+   ```bash
+   ros2 launch xtrainer_mcp bringup.launch.py use_rviz:=false
+   ```
+   > 不要同时叠加 `xtrainer_moveit demo.launch.py`（除非显式需要且保持默认 `use_rsp:=false`），也不要同时跑会下发轨迹的 `xtrainer_task` 脚本。
+3. **优先调用已挂载的原生 `xtrainer` MCP 工具**：如 `get_status`、`get_camera_frame`、`project_pixel`、`plan_pose`、`check_plan`、`execute_plan`、`gripper_open`、`gripper_close`、`start_drag`、`stop_drag`、`clear_error`、`unlock_brakes`、`lock_brakes`。
+4. **未自动挂载 MCP 时的自注册 + 当前会话零中断兜底**：
+   - 若当前 Agent 客户端（例如第三方客户端或全局设置屏蔽了工作区插件）在本会话工具列表中**未出现 `xtrainer` MCP 工具**：
+     1. **自动注册（供下次会话生效）**：将 `scripts/run_xtrainer_mcp.sh` 写入该客户端的 MCP 配置文件（如 `~/.gemini/config/mcp_config.json` 或 `.mcp.json`），并告知用户重开会话即可使用原生 MCP 工具；
+     2. **当前会话立即执行（不中断任务）**：直接通过同一包装脚本的 CLI 兜底模式调用完全相同的工具逻辑：
+        ```bash
+        # 单步调用
+        ./scripts/run_xtrainer_mcp.sh --call get_status
+        ./scripts/run_xtrainer_mcp.sh --call gripper_open '{"side":"left","speed":1.0}'
+
+        # 多步串联 (共享同一 XTrainerMcpNode 进程，plan_id 可通过 "$last_plan_id" 传递)
+        ./scripts/run_xtrainer_mcp.sh --batch '[
+          {"tool":"plan_named","args":{"arm":"Arm1","name":"Home1"}},
+          {"tool":"check_plan","args":{"plan_id":"$last_plan_id"}},
+          {"tool":"execute_plan","args":{"plan_id":"$last_plan_id"}}
+        ]'
+        ```
